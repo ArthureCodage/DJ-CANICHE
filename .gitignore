@@ -13,3 +13,9 @@ venv/
 # Bot Data
 downloads/
 music_cache/
+
+# Binaires FFmpeg Windows (inutiles sous Linux)
+ffmpeg.exe
+ffmpeg-*/
+*.log
+
