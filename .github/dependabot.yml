@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # davey 0.2.0 casse l'audio avec discord.py 2.7.1 : à retester à la main
+      - dependency-name: "davey"
+        versions: [">=0.2.0"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
