@@ -1,10 +1,9 @@
 services:
   bot:
     build: .
-    container_name: youtube_music_bot
-    restart: always
+    container_name: dj_caniche
+    restart: unless-stopped
     env_file:
       - .env
-    volumes:
-      - .:/app
-    # On ne monte pas de volume pour les téléchargements pour garder la vitesse de la RAM
+    ports:
+      - "8002:8002"   # health check (Uptime Kuma)

@@ -52,18 +52,46 @@
      Start-Process pythonw -ArgumentList "main.py" -WorkingDirectory "C:\chemin\vers\le\dossier"
      ```
 
+## 🐧 Linux (PM2)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+pm2 start main.py --name DJ-CANICHE2 --interpreter .venv/bin/python
+pm2 save
+```
+
+Le bot écrit `bot.log` (avec rotation) et `downloads/` dans son propre dossier, quel que soit le dossier de lancement.
+Quand YouTube renvoie des erreurs 403, mets à jour yt-dlp : `.venv/bin/pip install -U yt-dlp` puis `pm2 restart DJ-CANICHE2`.
+
+## ⚙️ Configuration (`.env`)
+
+| Variable | Rôle |
+| :--- | :--- |
+| `DISCORD_TOKEN` | Token du bot (obligatoire) |
+| `PREFIX` | Préfixe des commandes (`$` par défaut) |
+| `NICHE_CATEGORY_ID` | ID de la catégorie Niches |
+| `NICHE_SEPARATOR_ID` | ID du salon séparateur (facultatif) |
+| `NICHE_GENERATOR_IDS` | Générateurs supplémentaires, séparés par des virgules |
+| `HEALTH_HOST` / `HEALTH_PORT` | Health check HTTP pour Uptime Kuma (`0.0.0.0:8002` par défaut) |
+
 ## 🎮 Commandes (Prefix : `$`)
 
 | Commande | Alias | Description |
 | :--- | :--- | :--- |
 | `$play <titre/lien>` | `$p` | Joue une musique YouTube. |
 | `$playlist <lien>` | `$pl` | Ajoute une playlist entière. |
+| `$pause` / `$resume` | `$r` | Met en pause / reprend. |
 | `$skip` | `$s` | Passe au morceau suivant. |
+| `$stop` | `$leave` | Arrête tout et quitte le vocal. |
 | `$queue` | `$q` | Affiche la file et le menu de sélection. |
 | `$clear` | `$c` | Vide toute la file d'attente. |
 | `$volume <0-100>` | `$vol` | Règle le volume. |
 | `$nowplaying` | `$np` | Affiche les infos du son actuel. |
-| `$setup_temp` | | Définit le salon actuel comme générateur. |
+| `$lock` / `$unlock` | | Rend ta niche privée / publique. |
+| `$setup_niches` | | Crée la catégorie Niches et ses générateurs (admin). |
+| `$setup_temp` | | Définit le salon actuel comme générateur (admin). |
+
+Les commandes de contrôle (et les boutons) ne marchent que si tu es dans le même salon vocal que le bot.
 
 ---
 *Développé avec passion pour la gang ! 🐩🔥🎶*
