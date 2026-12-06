@@ -346,14 +346,15 @@ async def on_ready():
 
 def owner_overwrite(guild):
     """Droits du propriétaire sur sa niche, limités à ceux que le bot possède lui-même
-    (Discord refuse qu'un bot accorde une permission qu'il n'a pas)."""
+    (Discord refuse qu'un bot accorde une permission qu'il n'a pas).
+    « Gérer les permissions » n'est jamais accordé : Discord le refuse à un bot non administrateur
+    (erreur 50013, vérifié). Le propriétaire passe par $lock / $unlock."""
     me = guild.me.guild_permissions
-    wanted = dict(
-        view_channel=True, connect=True, speak=True,
-        manage_channels=True, manage_permissions=True,
-        move_members=True, mute_members=True, deafen_members=True,
+    wanted = (
+        "view_channel", "connect", "speak", "manage_channels",
+        "move_members", "mute_members", "deafen_members",
     )
-    granted = {k: True for k in wanted if getattr(me, "manage_roles" if k == "manage_permissions" else k, False)}
+    granted = {k: True for k in wanted if getattr(me, k, False)}
     return discord.PermissionOverwrite(**granted)
 
 
