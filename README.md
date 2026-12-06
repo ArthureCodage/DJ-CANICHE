@@ -69,10 +69,11 @@ Quand YouTube renvoie des erreurs 403, mets à jour yt-dlp : `.venv/bin/pip inst
 | :--- | :--- |
 | `DISCORD_TOKEN` | Token du bot (obligatoire) |
 | `PREFIX` | Préfixe des commandes (`$` par défaut) |
-| `NICHE_CATEGORY_ID` | ID de la catégorie Niches |
-| `NICHE_SEPARATOR_ID` | ID du salon séparateur (facultatif) |
-| `NICHE_GENERATOR_IDS` | Générateurs supplémentaires, séparés par des virgules |
 | `HEALTH_HOST` / `HEALTH_PORT` | Health check HTTP pour Uptime Kuma (`0.0.0.0:8002` par défaut) |
+
+## 🐾 Niches
+
+Dans un salon texte de la catégorie voulue, un admin tape `$setup_niches`. Le bot crée « 🔒・canichage privé » et « 🌐・canichage public » : rejoindre l'un crée ta niche privée ou publique, supprimée dès qu'elle est vide. La config est propre à chaque serveur et enregistrée dans `niches.json`.
 
 ## 🎮 Commandes (Prefix : `$`)
 
@@ -88,8 +89,8 @@ Quand YouTube renvoie des erreurs 403, mets à jour yt-dlp : `.venv/bin/pip inst
 | `$volume <0-100>` | `$vol` | Règle le volume. |
 | `$nowplaying` | `$np` | Affiche les infos du son actuel. |
 | `$lock` / `$unlock` | | Rend ta niche privée / publique. |
-| `$setup_niches` | | Crée la catégorie Niches et ses générateurs (admin). |
-| `$setup_temp` | | Définit le salon actuel comme générateur (admin). |
+| `$niches` | | Affiche la configuration des Niches du serveur. |
+| `$setup_niches [id]` | | Configure les Niches dans la catégorie du salon (ou celle de l'ID) et crée les 2 vocaux générateurs (admin). |
 
 Les commandes de contrôle (et les boutons) ne marchent que si tu es dans le même salon vocal que le bot.
 
