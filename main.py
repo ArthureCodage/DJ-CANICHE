@@ -39,26 +39,18 @@ def env_int(name, default=0):
         return default
 
 
-def env_ids(name):
-    raw = os.getenv(name, "")
-    return {int(x) for x in raw.replace(" ", "").split(",") if x.isdigit()}
-
-
 TOKEN = os.getenv('DISCORD_TOKEN')
 PREFIX = os.getenv('PREFIX', '$')
 BOT_COLOR = 0x00AEFF
 
-# IDs propres au serveur (voir .env.example)
-CATEGORY_ID = env_int('NICHE_CATEGORY_ID')
-SEPARATOR_ID = env_int('NICHE_SEPARATOR_ID')
-GENERATOR_IDS = env_ids('NICHE_GENERATOR_IDS')
+# Config des Niches par serveur, écrite par $setup_niches
+NICHES_FILE = BASE_DIR / "niches.json"
 
 HEALTH_HOST = os.getenv('HEALTH_HOST', '0.0.0.0')
 HEALTH_PORT = env_int('HEALTH_PORT', 8002)
 
 MAX_FAILURES = 3  # échecs de lecture consécutifs avant d'arrêter la file
 
-CATEGORY_NAME = "🐾・Niches"
 PRIVATE_PREFIX = "🔒 Niche Privée : "
 PUBLIC_PREFIX = "🔊 Niche Publique : "
 
@@ -90,40 +82,53 @@ def in_same_voice(member, guild):
     return bool(member.voice and member.voice.channel == vc.channel)
 
 
-def is_niche_category(category):
-    if category is None:
-        return False
-    if CATEGORY_ID:
-        return category.id == CATEGORY_ID
-    return "niche" in category.name.lower()
+def load_niches():
+    """{guild_id: {"category_id", "private_gen_id", "public_gen_id"}} (clés int)."""
+    try:
+        raw = json.loads(NICHES_FILE.read_text(encoding="utf-8"))
+        return {int(g): {k: int(v) for k, v in conf.items()} for g, conf in raw.items()}
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        logger.error(f"Lecture de {NICHES_FILE.name} impossible : {e}")
+        return {}
 
 
-def find_niche_category(guild):
-    if CATEGORY_ID:
-        cat = guild.get_channel(CATEGORY_ID)
-        if cat:
-            return cat
-    return discord.utils.find(lambda c: "niche" in c.name.lower(), guild.categories)
-
-
-def is_private_gen_name(name):
-    n = name.lower()
-    return "privé" in n or "private" in n or "🔒" in name
-
-
-def is_public_gen_name(name):
-    n = name.lower()
-    return "public" in n or "🌐" in name
+def save_niches(config):
+    data = {str(g): conf for g, conf in config.items()}
+    tmp = NICHES_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp.replace(NICHES_FILE)
 
 
 def is_temp_niche_name(name):
     return name.startswith(PRIVATE_PREFIX) or name.startswith(PUBLIC_PREFIX)
 
 
-def find_generators(category):
-    priv = discord.utils.find(lambda c: is_private_gen_name(c.name) and not is_temp_niche_name(c.name), category.voice_channels)
-    pub = discord.utils.find(lambda c: is_public_gen_name(c.name) and not is_temp_niche_name(c.name), category.voice_channels)
-    return priv, pub
+def generator_kind(channel):
+    """'private', 'public' ou None selon que le salon est un générateur configuré."""
+    conf = bot.niches.get(channel.guild.id)
+    if not conf:
+        return None
+    if channel.id == conf.get("private_gen_id"):
+        return "private"
+    if channel.id == conf.get("public_gen_id"):
+        return "public"
+    return None
+
+
+async def arrange_niche_category(guild):
+    """Générateur privé en haut, puis le public, puis les niches."""
+    conf = bot.niches.get(guild.id)
+    if not conf:
+        return
+    for key, pos in (("private_gen_id", 0), ("public_gen_id", 1)):
+        ch = guild.get_channel(conf[key])
+        if ch and ch.position != pos:
+            try:
+                await ch.edit(position=pos)
+            except Exception as e:
+                logger.error(f"Repositionnement de {ch.name} impossible : {e}")
 
 
 async def reset_guild_audio(guild_id):
@@ -276,9 +281,7 @@ class MusicBot(commands.Bot):
         self.temp_channels = {}
         self.failures = {}
         self.loading = set()  # serveurs dont un morceau est en cours de téléchargement
-        self.generator_ids = set(GENERATOR_IDS)
-        self.private_generator_ids = set()
-        self.public_generator_ids = set()
+        self.niches = load_niches()
         self.niches_initialized = False
         MusicBot._instance = self
 
@@ -315,43 +318,11 @@ async def on_ready():
     bot.niches_initialized = True
 
     count = 0
-    for guild in bot.guilds:
-        category = find_niche_category(guild)
+    for guild_id, conf in bot.niches.items():
+        guild = bot.get_guild(guild_id)
+        category = guild and guild.get_channel(conf["category_id"])
         if not category:
             continue
-
-        if category.name != CATEGORY_NAME:
-            try:
-                await category.edit(name=CATEGORY_NAME, reason="Renommage de la catégorie avec émoji")
-                logger.info(f"Catégorie mise à jour vers '{CATEGORY_NAME}'")
-            except Exception as e:
-                logger.error(f"Impossible de renommer la catégorie : {e}")
-
-        # Ordre fixe : 0=Privé, 1=Public, 2=Séparateur
-        priv_gen, pub_gen = find_generators(category)
-        separator = guild.get_channel(SEPARATOR_ID) if SEPARATOR_ID else None
-
-        if priv_gen:
-            bot.generator_ids.add(priv_gen.id)
-            bot.private_generator_ids.add(priv_gen.id)
-            try:
-                await priv_gen.edit(position=0)
-            except Exception:
-                pass
-        if pub_gen:
-            bot.generator_ids.add(pub_gen.id)
-            bot.public_generator_ids.add(pub_gen.id)
-            try:
-                await pub_gen.edit(position=1)
-            except Exception:
-                pass
-        if separator:
-            try:
-                await separator.set_permissions(guild.default_role, connect=False, view_channel=True)
-                await separator.edit(position=2)
-            except Exception:
-                pass
-
         # Seuls les salons créés par le bot (nom « Niche Privée/Publique ») sont des niches temporaires :
         # les autres vocaux de la catégorie ne sont jamais supprimés.
         for channel in category.voice_channels:
@@ -373,67 +344,40 @@ async def on_ready():
 # ─── GESTION DES SALONS TEMPORAIRES ──────────────────────────────
 
 
-def is_generator(channel):
-    if channel.id in bot.generator_ids:
-        return True
-    # Détection par nom limitée à la catégorie Niches (évite de créer des niches
-    # depuis n'importe quel salon contenant « créer » sur un autre serveur)
-    if not is_niche_category(channel.category) or is_temp_niche_name(channel.name):
-        return False
-    n = channel.name.lower()
-    return "canichage" in n or "créer" in n or "generator" in n
+def owner_overwrite(guild):
+    """Droits du propriétaire sur sa niche, limités à ceux que le bot possède lui-même
+    (Discord refuse qu'un bot accorde une permission qu'il n'a pas).
+    « Gérer les permissions » n'est jamais accordé : Discord le refuse à un bot non administrateur
+    (erreur 50013, vérifié). Le propriétaire passe par $lock / $unlock."""
+    me = guild.me.guild_permissions
+    wanted = (
+        "view_channel", "connect", "speak", "manage_channels",
+        "move_members", "mute_members", "deafen_members",
+    )
+    granted = {k: True for k in wanted if getattr(me, k, False)}
+    return discord.PermissionOverwrite(**granted)
 
 
 @bot.event
 async def on_voice_state_update(member, before, after):
-    # 0. Personne ne reste dans le séparateur
-    if SEPARATOR_ID and after.channel and after.channel.id == SEPARATOR_ID:
-        try:
-            await member.move_to(None)
-            logger.info(f"{member.display_name} déconnecté du salon séparateur.")
-        except Exception as e:
-            logger.error(f"Erreur lors de la déconnexion du séparateur : {e}")
-        return
-
     # 1. Création d'un salon temporaire lorsqu'un membre rejoint un générateur
-    if after.channel and not member.bot and is_generator(after.channel):
+    kind = generator_kind(after.channel) if after.channel and not member.bot else None
+    if kind:
         guild = member.guild
-        category = after.channel.category or find_niche_category(guild)
-        bot.generator_ids.add(after.channel.id)
+        category = guild.get_channel(bot.niches[guild.id]["category_id"]) or after.channel.category
+        is_private = kind == "private"
 
-        is_private = after.channel.id in bot.private_generator_ids or (
-            after.channel.id not in bot.public_generator_ids and is_private_gen_name(after.channel.name)
-        )
-
-        owner_perms = discord.PermissionOverwrite(
-            manage_channels=True, manage_permissions=True, view_channel=True,
-            connect=True, speak=True, mute_members=True, deafen_members=True, move_members=True
-        )
-        if is_private:
-            overwrites = {guild.default_role: discord.PermissionOverwrite(view_channel=False, connect=False), member: owner_perms}
-            voice_name = f"{PRIVATE_PREFIX}{member.display_name}"
-        else:
-            overwrites = {guild.default_role: discord.PermissionOverwrite(view_channel=True, connect=True), member: owner_perms}
-            voice_name = f"{PUBLIC_PREFIX}{member.display_name}"
+        everyone = discord.PermissionOverwrite(view_channel=not is_private, connect=not is_private)
+        overwrites = {guild.default_role: everyone, member: owner_overwrite(guild), guild.me: discord.PermissionOverwrite(view_channel=True, connect=True, manage_channels=True)}
+        voice_name = f"{PRIVATE_PREFIX if is_private else PUBLIC_PREFIX}{member.display_name}"
 
         try:
             voice = await guild.create_voice_channel(name=voice_name, category=category, overwrites=overwrites)
             bot.temp_channels[voice.id] = {'category': category, 'voice': voice, 'owner_id': member.id, 'is_private': is_private}
             await member.move_to(voice)
-
-            # Hiérarchie : 0=Privé, 1=Public, 2=Séparateur, 3=nouvelle niche
-            if category:
-                priv_gen, pub_gen = find_generators(category)
-                separator = guild.get_channel(SEPARATOR_ID) if SEPARATOR_ID else None
-                if priv_gen:
-                    await priv_gen.edit(position=0)
-                if pub_gen:
-                    await pub_gen.edit(position=1)
-                if separator:
-                    await separator.edit(position=2)
-                await voice.edit(position=3)
-
             logger.info(f"Niche {'privée' if is_private else 'publique'} créée pour {member.display_name} ({voice.name}).")
+        except discord.Forbidden as e:
+            logger.error(f"Création de niche refusée par Discord (permissions du bot) : {e}")
         except Exception as e:
             logger.error(f"Erreur création salon temporaire : {e}")
 
@@ -696,8 +640,8 @@ async def commands_list(ctx):
     embed.add_field(name="🐾 Niches", value=(
         f"`{p}lock` : rend ta niche privée\n"
         f"`{p}unlock` : rend ta niche publique\n"
-        f"`{p}setup_niches` : initialise la catégorie et les générateurs (admin)\n"
-        f"`{p}setup_temp` : fait du salon actuel un générateur (admin)"
+        f"`{p}niches` : affiche la configuration des Niches\n"
+        f"`{p}setup_niches [id_catégorie]` : configure les Niches dans la catégorie (admin)"
     ), inline=False)
     await ctx.send(embed=embed)
 
@@ -818,51 +762,64 @@ async def unlock_niche(ctx):
 
 @bot.command(name='setup_niches')
 @commands.has_permissions(manage_channels=True)
-async def setup_niches(ctx):
-    """Initialise la catégorie Niches et crée les 2 générateurs (+ le séparateur s'il est configuré)."""
+async def setup_niches(ctx, category_id: int = None):
+    """Configure les Niches dans une catégorie : celle donnée en argument,
+    sinon celle du salon où la commande est tapée. Crée les 2 générateurs s'il le faut."""
     guild = ctx.guild
-    category = find_niche_category(guild)
+    if not guild:
+        return
+    category = guild.get_channel(category_id) if category_id else ctx.channel.category
+    if not isinstance(category, discord.CategoryChannel):
+        return await ctx.send(
+            "❌ Catégorie introuvable. Tape la commande dans un salon de la catégorie voulue, "
+            f"ou donne son ID : `{PREFIX}setup_niches <id_categorie>`."
+        )
 
-    if not category:
-        category = await guild.create_category(name=CATEGORY_NAME, reason="Création de la catégorie de salons temporaires")
-    elif category.name != CATEGORY_NAME:
-        try:
-            await category.edit(name=CATEGORY_NAME)
-        except Exception:
-            pass
+    perms = category.permissions_for(guild.me)
+    missing = [n for n, ok in (("Voir les salons", perms.view_channel), ("Gérer les salons", perms.manage_channels),
+                               ("Gérer les permissions", perms.manage_roles), ("Déplacer des membres", perms.move_members)) if not ok]
+    if missing:
+        return await ctx.send(f"❌ Dans **{category.name}**, il me manque : {', '.join(missing)}.")
 
-    priv_gen, pub_gen = find_generators(category)
-    separator = guild.get_channel(SEPARATOR_ID) if SEPARATOR_ID else None
+    old = bot.niches.get(guild.id, {})
 
-    if not priv_gen:
-        priv_gen = await guild.create_voice_channel(name="🔒・canichage privé", category=category, position=0)
-    else:
-        await priv_gen.edit(position=0)
+    def reuse(key, label):
+        ch = guild.get_channel(old.get(key, 0))
+        if ch and ch.category_id == category.id:
+            return ch
+        return discord.utils.find(lambda c: c.name == label, category.voice_channels)
 
-    if not pub_gen:
-        pub_gen = await guild.create_voice_channel(name="🌐・canichage public", category=category, position=1)
-    else:
-        await pub_gen.edit(position=1)
+    priv_label, pub_label = "🔒・canichage privé", "🌐・canichage public"
+    priv_gen = reuse("private_gen_id", priv_label) or await guild.create_voice_channel(name=priv_label, category=category)
+    pub_gen = reuse("public_gen_id", pub_label) or await guild.create_voice_channel(name=pub_label, category=category)
 
-    if separator:
-        await separator.set_permissions(guild.default_role, connect=False, view_channel=True)
-        await separator.edit(position=2)
+    bot.niches[guild.id] = {"category_id": category.id, "private_gen_id": priv_gen.id, "public_gen_id": pub_gen.id}
+    save_niches(bot.niches)
+    await arrange_niche_category(guild)
 
-    bot.generator_ids.update({priv_gen.id, pub_gen.id})
-    bot.private_generator_ids.add(priv_gen.id)
-    bot.public_generator_ids.add(pub_gen.id)
-
-    await ctx.send(f"✅ Catégorie et générateurs initialisés dans **{category.name}** !\n"
-                   f"Astuce : mets `NICHE_CATEGORY_ID={category.id}` dans le `.env` du bot.")
+    logger.info(f"Niches configurées sur {guild.name} : catégorie {category.name} ({category.id})")
+    await ctx.send(
+        f"✅ Niches configurées dans **{category.name}** :\n"
+        f"• {priv_gen.mention} crée une niche **privée**\n"
+        f"• {pub_gen.mention} crée une niche **publique**\n"
+        "Tu peux renommer ou déplacer ces deux salons, le bot les reconnaît par leur ID."
+    )
 
 
-@bot.command(name='setup_temp')
-@commands.has_permissions(manage_channels=True)
-async def setup_temp(ctx):
-    target = ctx.author.voice.channel if ctx.author.voice else ctx.channel
-    bot.generator_ids.add(target.id)
-    await ctx.send(f"✅ Salon **{target.name}** ajouté comme générateur de salons temporaires "
-                   f"(ajoute `{target.id}` à `NICHE_GENERATOR_IDS` dans le `.env` pour le garder après redémarrage).")
+@bot.command(name='niches')
+async def niches_status(ctx):
+    """Affiche la configuration des Niches du serveur."""
+    conf = bot.niches.get(ctx.guild.id) if ctx.guild else None
+    if not conf:
+        return await ctx.send(f"Pas de Niches configurées ici. Un admin peut taper `{PREFIX}setup_niches`.")
+    get = ctx.guild.get_channel
+    cat, priv, pub = get(conf["category_id"]), get(conf["private_gen_id"]), get(conf["public_gen_id"])
+    await ctx.send(
+        f"🐾 Catégorie : **{cat.name if cat else '⚠️ introuvable'}**\n"
+        f"🔒 Privé : {priv.mention if priv else '⚠️ introuvable'}\n"
+        f"🌐 Public : {pub.mention if pub else '⚠️ introuvable'}\n"
+        f"Niches ouvertes : {sum(1 for t in bot.temp_channels.values() if t['voice'].guild == ctx.guild)}"
+    )
 
 
 if __name__ == "__main__":

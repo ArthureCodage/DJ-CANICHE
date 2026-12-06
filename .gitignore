@@ -19,3 +19,5 @@ ffmpeg.exe
 ffmpeg-*/
 *.log
 
+niches.json
+niches.tmp
